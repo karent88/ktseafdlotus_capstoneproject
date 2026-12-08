@@ -1,0 +1,48 @@
+import bcrypt
+import os
+from supabase import create_client, Client
+from dotenv import load_dotenv
+
+
+load_dotenv()  # Loads variables into os.environ
+
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+
+#print(SUPABASE_URL)
+#print(SUPABASE_KEY)
+
+# Initialize your Supabase client
+#SUPABASE_URL = "https://supabase.co"
+#SUPABASE_KEY = "your-service-role-or-anon-key"
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+def hash_password(password: str) -> str:
+    """Encodes plaintext password to bytes and hashes it using bcrypt."""
+    password_bytes = password.encode('utf-8')
+    # Generate a salt and mix it to create a 60-byte secure hash
+    hashed_bytes = bcrypt.hashpw(password_bytes, bcrypt.gensalt(rounds=12))
+    # Return as a string to store smoothly in your text/varchar DB field
+    return hashed_bytes.decode('utf-8')
+
+def verify_password(plain_password: str, stored_hash: str) -> bool:
+    """Verifies a plaintext password against a stored bcrypt hash."""
+    return bcrypt.checkpw(plain_password.encode('utf-8'), stored_hash.encode('utf-8'))
+
+# ---For User Registration ---
+raw_password = "Online!@1688"
+hashed_pw = hash_password(raw_password)
+
+print ("Hash Pwd is : " + hashed_pw)
+
+user_data = {
+    "email": "kristykarenstar@hotmail.com",
+    "user_id": "david_wong",
+    "user_role": "Purchaser",
+    "password_hash": hashed_pw,
+    "full_name": "David Wong Kah Meng"
+}
+
+# Insert into your custom table
+response = supabase.table("users_list").insert(user_data).execute()
+print("User created successfully!")

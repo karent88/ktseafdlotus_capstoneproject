@@ -1,0 +1,10 @@
+import ollama
+
+response = ollama.chat(
+    model='llama3.1:latest', 
+    messages=[
+        {'role': 'user', 'content': 'How is Singapore weather today?'}
+    ]
+)
+
+print(response['message']['content'])

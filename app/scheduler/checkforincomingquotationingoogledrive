@@ -1,0 +1,565 @@
+import asyncio
+import json
+import logging
+import os
+import smtplib
+import sys
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from email.message import EmailMessage
+from typing import Any
+
+import httpx
+from dotenv import load_dotenv
+from supabase import Client, create_client
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+def required_setting(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(f"Required environment variable {name} is missing or empty")
+    return value
+
+
+async def send_to_n8n(
+    client: httpx.AsyncClient, webhook_url: str, record: dict[str, Any]
+) -> dict[str, Any]:
+    """Send one quotation record and return a safe, structured result."""
+    record_id = record.get("id")
+    try:
+        response = await client.post(
+            webhook_url,
+            json={
+                "id": record_id,
+                "file_name": record.get("file_name"),
+                "google_drive_file_id": record.get("google_drive_file_id"),
+                "quotation_status": record.get("quotation_status"),
+                "raw_record": record,
+            },
+            timeout=120.0,
+        )
+        response.raise_for_status()
+        try:
+            result_json = response.json()
+        except json.JSONDecodeError:
+            logger.error(
+                "n8n returned non-JSON response for record %s (HTTP %s)",
+                record_id,
+                response.status_code,
+            )
+            return {
+                "id": record_id,
+                "success": False,
+                "error": f"n8n returned invalid JSON (HTTP {response.status_code})",
+            }
+
+        if not isinstance(result_json, dict):
+            logger.error("n8n returned a JSON value that was not an object for record %s", record_id)
+            return {"id": record_id, "success": False, "error": "n8n response was not a JSON object"}
+
+        logger.info("n8n accepted record %s (HTTP %s)", record_id, response.status_code)
+        return {
+            "id": record_id,
+            "success": True,
+            "answer": result_json.get("answer"),
+            "output": result_json,
+            "raw_record": record,
+        }
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        logger.error("n8n rejected record %s with HTTP %s", record_id, status)
+        return {"id": record_id, "success": False, "error": f"n8n returned HTTP {status}"}
+    except httpx.TimeoutException:
+        logger.error("Timed out while sending record %s to n8n", record_id)
+        return {"id": record_id, "success": False, "error": "Request to n8n timed out"}
+    except httpx.RequestError as exc:
+        # Avoid logging the exception text: it can include the secret webhook URL.
+        logger.error("Could not connect to n8n for record %s (%s)", record_id, type(exc).__name__)
+        return {
+            "id": record_id,
+            "success": False,
+            "error": f"Could not connect to n8n ({type(exc).__name__})",
+        }
+
+
+async def read_customer_quotation_file_tracker_sql() -> list[dict[str, Any]]:
+    """Read pending quotation records from Supabase and forward them to n8n."""
+    load_dotenv()
+    supabase_url = required_setting("SUPABASE_URL")
+    supabase_key = required_setting("SUPABASE_SERVICE_ROLE_KEY")
+    n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_UAT_URL")
+
+    try:
+        supabase: Client = create_client(supabase_url, supabase_key)
+        response = supabase.rpc("get_customer_quotation_file_by_status").execute()
+        records = response.data or []
+    except Exception as exc:
+        # Supabase exceptions may include request details; keep logs free of credentials.
+        logger.error("Supabase query failed (%s)", type(exc).__name__)
+        raise RuntimeError(f"Supabase query failed ({type(exc).__name__})") from None
+
+    logger.info("Retrieved %s quotation record(s) from Supabase", len(records))
+    if not records:
+        return []
+
+    async with httpx.AsyncClient() as client:
+        results = await asyncio.gather(
+            *(send_to_n8n(client, n8n_webhook_url, record) for record in records)
+        )
+
+    failed = [result for result in results if not result["success"]]
+    logger.info("results: %s", results)
+
+    logger.info("Finished forwarding records: %s succeeded, %s failed", len(results) - len(failed), len(failed))
+    for result in failed:
+        logger.error("Record %s failed: %s", result["id"], result["error"])
+    return results
+
+
+def sales_order_payload(answer: Any) -> dict[str, Any]:
+    """Convert the structured n8n answer into an ERPNext Sales Order document."""
+    # n8n may return its parsed object as a one-element answer array. Normalize
+    # that wrapper and the quotation field names before validating the ERP data.
+    if isinstance(answer, list) and len(answer) == 1 and isinstance(answer[0], dict):
+        answer = answer[0]
+    if not isinstance(answer, dict):
+        raise ValueError("n8n answer must be a JSON object")
+
+    # In this ERPNext setup, the Customer document name is the customer name.
+    customer = (answer.get("customer_name") or answer.get("customer")
+                or answer.get("customer_coy_name") or answer.get("customer_id"))
+    quotation_no = answer.get("quotation_no")
+    transaction_date = answer.get("transaction_date")
+    items = answer.get("items")
+    if not all(isinstance(value, str) and value.strip() for value in (customer, quotation_no, transaction_date)):
+        raise ValueError("customer, quotation_no, and transaction_date are required")
+    if not isinstance(items, list) or not items:
+        raise ValueError("items must be a non-empty list")
+
+    sales_order_items = []
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"item {index} must be an object")
+        item_code = item.get("item_code")
+        qty = item.get("qty")
+        rate = item.get("rate")
+        delivery_date = item.get("delivery_date")
+        if not isinstance(item_code, str) or not item_code.strip():
+            raise ValueError(f"item {index} is missing item_code")
+        if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty <= 0:
+            raise ValueError(f"item {index} qty must be a positive number")
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
+            raise ValueError(f"item {index} rate must be a non-negative number")
+        if not isinstance(delivery_date, str) or not delivery_date.strip():
+            raise ValueError(f"item {index} is missing delivery_date")
+        sales_order_items.append({
+            "item_code": item_code.strip(),
+            "qty": qty,
+            "rate": rate,
+            "delivery_date": delivery_date,
+        })
+
+    return {
+        "customer": customer.strip(),
+        "transaction_date": transaction_date,
+        # ERPNext Sales Order uses `po_no` for the customer's quotation/PO ref.
+        "po_no": quotation_no.strip(),
+        "items": sales_order_items,
+    }
+
+
+async def create_sales_order(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    outcome: dict[str, Any],
+) -> dict[str, Any]:
+    """Create and submit one ERPNext Sales Order, or submit an existing draft."""
+    source_id = outcome.get("id")
+    try:
+        payload = sales_order_payload(outcome.get("answer"))
+        endpoint = f"{base_url}/api/resource/Sales Order"
+
+        # Re-running the scheduler should not create the same customer PO twice.
+        existing = await client.get(
+            endpoint,
+            headers=headers,
+            params={
+                "fields": json.dumps(["name", "docstatus"]),
+                "filters": json.dumps([
+                    ["Sales Order", "customer", "=", payload["customer"]],
+                    ["Sales Order", "po_no", "=", payload["po_no"]],
+                ]),
+                "limit_page_length": 1,
+            },
+            timeout=60.0,
+        )
+        existing.raise_for_status()
+        existing_rows = existing.json().get("data", [])
+        if existing_rows:
+            name = existing_rows[0].get("name")
+            docstatus = existing_rows[0].get("docstatus")
+            if docstatus == 1:
+                logger.info("Sales Order %s is already submitted for source %s", name, source_id)
+                return {"id": source_id, "success": True, "sales_order": name, "skipped": True}
+            if docstatus != 0:
+                raise ValueError(f"Existing Sales Order {name} has unsupported docstatus {docstatus}")
+            logger.info("Found draft Sales Order %s for source %s; submitting it", name, source_id)
+            submitted_name = await submit_sales_order(client, base_url, headers, name)
+            return {"id": source_id, "success": True, "sales_order": submitted_name, "skipped": True}
+
+        response = await client.post(endpoint, headers=headers, json=payload, timeout=120.0)
+        response.raise_for_status()
+        created = response.json().get("data", {})
+        name = created.get("name") if isinstance(created, dict) else None
+        if not name:
+            raise ValueError("ERPNext response did not include the Sales Order name")
+        logger.info("Created draft ERPNext Sales Order %s for source %s; submitting it", name, source_id)
+        submitted_name = await submit_sales_order(client, base_url, headers, name)
+        logger.info("Submitted ERPNext Sales Order %s for source %s", submitted_name, source_id)
+        return {"id": source_id, "success": True, "sales_order": submitted_name, "skipped": False}
+    except httpx.HTTPStatusError as exc:
+        details = exc.response.text[:1000].replace("\n", " ").strip()
+        logger.error(
+            "ERPNext rejected Sales Order for source %s (HTTP %s): %s",
+            source_id, exc.response.status_code, details or "no response details",
+        )
+        return {
+            "id": source_id,
+            "success": False,
+            "error": f"ERPNext returned HTTP {exc.response.status_code}: {details or 'no response details'}",
+        }
+    except (httpx.RequestError, ValueError, KeyError, TypeError) as exc:
+        logger.error("Could not create ERPNext Sales Order for source %s (%s)", source_id, type(exc).__name__)
+        return {"id": source_id, "success": False, "error": f"Sales Order creation failed ({type(exc).__name__})"}
+
+
+async def submit_sales_order(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    name: str,
+) -> str:
+    """Submit a draft with Frappe's document method so ERPNext validations run."""
+    document_response = await client.get(
+        f"{base_url}/api/resource/Sales Order/{name}", headers=headers, timeout=60.0
+    )
+    document_response.raise_for_status()
+    document = document_response.json().get("data")
+    if not isinstance(document, dict):
+        raise ValueError(f"ERPNext did not return Sales Order {name}")
+
+    submit_response = await client.post(
+        f"{base_url}/api/method/frappe.client.submit",
+        headers=headers,
+        json={"doc": document},
+        timeout=120.0,
+    )
+    submit_response.raise_for_status()
+    submitted = submit_response.json().get("message")
+    if not isinstance(submitted, dict) or submitted.get("docstatus") != 1:
+        raise ValueError(f"ERPNext did not confirm Sales Order {name} was submitted")
+    return submitted.get("name", name)
+
+
+async def insert_sales_orders(outcomes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Send successful n8n results to the ERPNext Sales Order API."""
+    successful = [outcome for outcome in outcomes if outcome.get("success")]
+    if not successful:
+        return []
+
+    base_url = required_setting("ERPNEXT_BASE_URL").rstrip("/")
+    api_key = required_setting("ERPNEXT_API_KEY")
+    api_secret = required_setting("ERPNEXT_API_SECRET")
+    headers = {
+        "Authorization": f"token {api_key}:{api_secret}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient() as client:
+        # Sequential requests keep the existence check and create step orderly.
+        return [
+            await create_sales_order(client, base_url, headers, outcome)
+            for outcome in successful
+        ]
+
+
+def _n8n_data(outcome: dict[str, Any]) -> dict[str, Any]:
+    """Return the parsed business fields, tolerating n8n's answer/output wrappers."""
+    data: dict[str, Any] = {}
+    output = outcome.get("output")
+    if isinstance(output, dict):
+        nested = output.get("output")
+        if isinstance(nested, dict):
+            data.update(nested)
+        data.update(output)
+    answer = outcome.get("answer")
+    if isinstance(answer, list) and len(answer) == 1 and isinstance(answer[0], dict):
+        answer = answer[0]
+    if isinstance(answer, dict):
+        data.update(answer)
+    elif isinstance(answer, list):
+        # Keep the first object usable for metadata inserts and report malformed
+        # multi-object answers through the normal field validation below.
+        if answer and isinstance(answer[0], dict):
+            data.update(answer[0])
+    return data
+
+
+def insert_customer_orders(outcomes: list[dict[str, Any]]) -> None:
+    """Save each successful n8n quotation result to customer_order."""
+    load_dotenv()
+    supabase: Client = create_client(
+        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SERVICE_ROLE_KEY")
+    )
+    rows = []
+    for outcome in outcomes:
+        if not outcome.get("success"):
+            continue
+        data = _n8n_data(outcome)
+        file_id = data.get("parent_file_id", outcome.get("id"))
+        cust_id = data.get("customer_id")
+        company = data.get("customer_coy_name") or data.get("customer_name")
+        quotation = data.get("quotation_no")
+        if not all(value is not None and str(value).strip() for value in (file_id, cust_id, company, quotation)):
+            raise ValueError(f"n8n result for tracker {outcome.get('id')} is missing customer_order fields")
+        rows.append({
+            "file_id": file_id,
+            "cust_id": str(cust_id),
+            "cust_coy_name": str(company),
+            "cust_quotation": str(quotation),
+        })
+    inserted = 0
+    for row in rows:
+        existing = (supabase.table("customer_order").select("id")
+                    .eq("file_id", row["file_id"])
+                    .eq("cust_quotation", row["cust_quotation"]).limit(1).execute().data or [])
+        if not existing:
+            supabase.table("customer_order").insert(row).execute()
+            inserted += 1
+    if rows:
+        logger.info("Saved %s new customer_order record(s)", inserted)
+
+
+def update_processed_trackers(outcomes: list[dict[str, Any]], erpnext_results: list[dict[str, Any]]) -> None:
+    """Mark only quotations whose ERPNext Sales Order was created or found."""
+    successful_ids = {result.get("id") for result in erpnext_results if result.get("success")}
+    if not successful_ids:
+        return
+    load_dotenv()
+    supabase: Client = create_client(
+        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SERVICE_ROLE_KEY")
+    )
+    for outcome in outcomes:
+        record_id = outcome.get("id")
+        if outcome.get("success") and record_id in successful_ids:
+            supabase.table("customer_quotation_file_tracker").update({
+                "file_status": "Processed",
+                "updated_date": datetime.now(ZoneInfo("Asia/Singapore")).isoformat(),
+            }).eq("id", record_id).execute()
+
+
+def notify_purchasers(outcomes: list[dict[str, Any]], erpnext_results: list[dict[str, Any]]) -> None:
+    """Email purchaser accounts after successful order creation."""
+    completed = {result.get("id"): result for result in erpnext_results if result.get("success")}
+    if not completed:
+        return
+    load_dotenv()
+    supabase: Client = create_client(
+        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SERVICE_ROLE_KEY")
+    )
+    users = (supabase.table("users_list").select("email")
+             .ilike("user_role", "purchaser").execute().data or [])
+    recipients = sorted({user.get("email") for user in users if user.get("email")})
+    if not recipients:
+        raise RuntimeError("No purchaser email addresses are configured in users_list")
+    smtp_host = required_setting("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = required_setting("SMTP_USER")
+    smtp_password = required_setting("SMTP_PASSWORD")
+    sender = os.getenv("SMTP_FROM", smtp_user)
+    stage = "connect"
+    try:
+        logger.info("Connecting to SMTP host %s:%s", smtp_host, smtp_port)
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+            stage = "TLS"
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            logger.info("SMTP TLS connection established")
+
+            stage = "login"
+            server.login(smtp_user, smtp_password)
+            logger.info("SMTP login succeeded")
+
+            for outcome in outcomes:
+                result = completed.get(outcome.get("id"))
+                if not result:
+                    continue
+                data = _n8n_data(outcome)
+                message = EmailMessage()
+                message["Subject"] = f"Sales Order {result['sales_order']} created"
+                message["From"] = sender
+                message["To"] = ", ".join(recipients)
+                message.set_content(
+                    f"ERPNext Sales Order {result['sales_order']} was created for quotation "
+                    f"{data.get('quotation_no', 'unknown')} (tracker {outcome.get('id')})."
+                )
+                stage = f"send Sales Order {result['sales_order']}"
+                refused = server.send_message(message)
+                if refused:
+                    raise smtplib.SMTPRecipientsRefused(refused)
+                # This confirms SMTP accepted the message, not that it reached Inbox.
+                logger.info(
+                    "SMTP server accepted notification for Sales Order %s (%s purchaser recipient(s))",
+                    result["sales_order"], len(recipients),
+                )
+    except (OSError, smtplib.SMTPException) as exc:
+        logger.error("Email notification failed during %s (%s): %s", stage, type(exc).__name__, exc)
+        raise RuntimeError(f"Email notification failed during {stage} ({type(exc).__name__})") from None
+
+
+def email_sales_order_pdfs_to_customers(
+    outcomes: list[dict[str, Any]], erpnext_results: list[dict[str, Any]]
+) -> None:
+    """Fetch submitted Sales Order PDFs and email them to matching customers."""
+    completed = {result.get("id"): result for result in erpnext_results if result.get("success")}
+    if not completed:
+        return
+
+    load_dotenv()
+    supabase: Client = create_client(
+        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SERVICE_ROLE_KEY")
+    )
+    erpnext_base_url = required_setting("ERPNEXT_BASE_URL").rstrip("/")
+    erpnext_headers = {
+        "Authorization": f"token {required_setting('ERPNEXT_API_KEY')}:{required_setting('ERPNEXT_API_SECRET')}",
+        "Accept": "application/pdf",
+    }
+    smtp_host = required_setting("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = required_setting("SMTP_USER")
+    smtp_password = required_setting("SMTP_PASSWORD")
+    sender = os.getenv("SMTP_FROM", smtp_user)
+
+    with httpx.Client(timeout=120.0) as client:
+        stage = "connect"
+        try:
+            logger.info("Connecting to SMTP host %s:%s for customer order emails", smtp_host, smtp_port)
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+                stage = "TLS"
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                stage = "login"
+                server.login(smtp_user, smtp_password)
+
+                for outcome in outcomes:
+                    result = completed.get(outcome.get("id"))
+                    if not result:
+                        continue
+                    data = _n8n_data(outcome)
+                    customer_id = data.get("customer_id")
+                    if customer_id is None or not str(customer_id).strip():
+                        raise ValueError(f"Missing customer_id for tracker {outcome.get('id')}")
+
+                    customer_rows = (supabase.table("customer_master").select("*")
+                                     .eq("cust_id", str(customer_id)).limit(2).execute().data or [])
+                    if not customer_rows:
+                        raise ValueError(f"No customer_master record found for customer_id {customer_id}")
+                    if len(customer_rows) > 1:
+                        raise ValueError(f"Multiple customer_master records found for customer_id {customer_id}")
+                    customer = customer_rows[0]
+                    recipient = next((customer.get(field) for field in (
+                        "cust_email", "email_address", "email", "email_id", "email_addr"
+                    ) if isinstance(customer.get(field), str) and customer[field].strip()), None)
+                    if not recipient:
+                        raise ValueError(f"No email address found for customer_id {customer_id}")
+
+                    order_name = result["sales_order"]
+                    stage = f"download PDF for Sales Order {order_name}"
+                    pdf_response = client.get(
+                        f"{erpnext_base_url}/api/method/frappe.utils.print_format.download_pdf",
+                        headers=erpnext_headers,
+                        params={"doctype": "Sales Order", "name": order_name},
+                    )
+                    pdf_response.raise_for_status()
+                    if not pdf_response.content.startswith(b"%PDF-"):
+                        raise ValueError(f"ERPNext did not return a PDF for Sales Order {order_name}")
+                    pdf_filename = f"Sales-Order-{order_name}.pdf"
+                    logger.info(
+                        "Downloaded PDF for Sales Order %s (%s bytes)",
+                        order_name, len(pdf_response.content),
+                    )
+
+                    message = EmailMessage()
+                    message["Subject"] = f"Sales Order {order_name}"
+                    message["From"] = sender
+                    message["To"] = recipient
+                    message.set_content(
+                        f"Dear {data.get('customer_name') or customer.get('cust_name') or 'Customer'},\n\n"
+                        f"Please find attached Sales Order {order_name}, created from quotation "
+                        f"{data.get('quotation_no', 'unknown')}.\n"
+                    )
+                    message.add_attachment(
+                        pdf_response.content,
+                        maintype="application",
+                        subtype="pdf",
+                        filename=pdf_filename,
+                    )
+                    stage = f"send PDF for Sales Order {order_name}"
+                    refused = server.send_message(message)
+                    if refused:
+                        raise smtplib.SMTPRecipientsRefused(refused)
+                    logger.info(
+                        "SMTP server accepted customer email for Sales Order %s with attachment %s",
+                        order_name, pdf_filename,
+                    )
+        except httpx.HTTPStatusError as exc:
+            response_detail = exc.response.text[:1200].replace("\n", " ").strip()
+            logger.error(
+                "Customer Sales Order email failed during %s: ERPNext PDF request returned HTTP %s: %s",
+                stage,
+                exc.response.status_code,
+                response_detail or "no response details",
+            )
+            raise RuntimeError(
+                f"Customer Sales Order email failed during {stage} "
+                f"(ERPNext HTTP {exc.response.status_code}: "
+                f"{response_detail or 'no response details'})"
+            ) from None
+        except (OSError, httpx.HTTPError, smtplib.SMTPException) as exc:
+            logger.error("Customer Sales Order email failed during %s (%s): %s", stage, type(exc).__name__, exc)
+            raise RuntimeError(f"Customer Sales Order email failed during {stage} ({type(exc).__name__})") from None
+
+
+if __name__ == "__main__":
+    try:
+        outcomes = asyncio.run(read_customer_quotation_file_tracker_sql())
+        if not outcomes:
+            logger.info("No quotation records to process")
+            sys.exit(0)
+        n8n_failed = any(not outcome["success"] for outcome in outcomes)
+        insert_customer_orders(outcomes)
+        logger.info("Submitting %s successful n8n result(s) to ERPNext", sum(bool(o.get("success")) for o in outcomes))
+        erpnext_results = asyncio.run(insert_sales_orders(outcomes))
+        erpnext_failed = any(not result["success"] for result in erpnext_results)
+        for result in erpnext_results:
+            if not result["success"]:
+                logger.error("ERPNext processing failed for tracker %s: %s", result.get("id"), result.get("error"))
+        notify_purchasers(outcomes, erpnext_results)
+        email_sales_order_pdfs_to_customers(outcomes, erpnext_results)
+        update_processed_trackers(outcomes, erpnext_results)
+        if n8n_failed or erpnext_failed:
+            sys.exit(1)
+        logger.info("Finished processing %s ERPNext Sales Order(s)", len(erpnext_results))
+    except Exception as exc:
+        logger.error("Scheduler run failed: %s", exc)
+        sys.exit(1)

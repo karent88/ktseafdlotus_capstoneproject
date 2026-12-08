@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>List Customer Order | Lux Lotus</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <style>
+    .orders-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px;margin-top:22px;box-shadow:0 8px 28px #183a3209}.orders-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:18px}.orders-search{flex:1;min-width:220px;display:flex;gap:8px}.orders-search input{width:100%;border:1px solid #d8ded7;border-radius:8px;padding:11px 13px}.orders-tools button,.orders-search button,.pager button{border:1px solid #d8ded7;border-radius:7px;padding:10px 13px;background:#fff;color:var(--teal);font-weight:600;cursor:pointer}.orders-tools button.primary{background:var(--teal);color:white;border-color:var(--teal)}.orders-tools button.danger{color:#9e4438}.orders-tools button:disabled,.pager button:disabled{opacity:.45;cursor:not-allowed}.order-count{font-size:12px;color:var(--muted);margin:0 0 12px}.notice{display:none;padding:12px 14px;border-radius:8px;margin:12px 0;font-size:13px}.notice.error{background:#fff0ed;color:#9e4438}.notice.success{background:#edf6ee;color:#315f3b}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:960px;font-size:13px}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:middle}th{font-size:11px;color:#65736e;background:#f8f9f6;white-space:nowrap}td small{display:block;color:var(--muted);margin-top:4px}td select{border:1px solid #d8ded7;border-radius:6px;padding:7px;background:white}.empty-row{text-align:center;color:var(--muted);padding:30px}.pager{display:flex;justify-content:space-between;align-items:center;margin-top:16px;font-size:12px;color:var(--muted)}
+    @media(max-width:650px){.orders-card{padding:14px}.orders-tools{align-items:stretch}.orders-tools button{flex:1}}
+  </style>
+</head>
+<body class="app-page">
+  <aside class="sidebar" id="sidebar">
+    <a class="side-brand" href="/dashboard"><img src="/static/images/lux-lotus-logo.svg" alt=""><span>Lux Lotus<small>SEAFOOD WHOLESALE</small></span></a>
+    <p class="nav-label">WORKSPACE</p>
+    <nav aria-label="Workspace navigation">{% for item in menu %}<a class="nav-link {% if item.url == active %}active{% endif %}" href="{{ item.url }}"><span class="nav-dot"></span>{{ item.name }}</a>{% endfor %}</nav>
+    <form action="/logout" method="post" class="logout-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="nav-link logout-link"><span>↪</span> Sign out</button></form>
+  </aside>
+  <div class="app-main">
+    <header class="topbar"><button class="menu-toggle" aria-label="Toggle navigation" aria-controls="sidebar">☰</button><span class="breadcrumb">Workspace <b>/</b> List Customer Order</span><div class="user-badge"><span class="avatar">{{ user.user_id[:1]|upper }}</span><span>{{ user.user_id }}<small>{{ user.role }}</small></span></div></header>
+    <main class="content">
+      <p class="eyebrow">PURCHASER WORKSPACE</p><h1>List Customer Order</h1>
+      <p class="lead">Search customer orders and manage quotation approvals.</p>
+      <section class="orders-card" aria-label="Customer order listing">
+        <div class="orders-tools">
+          <form class="orders-search" id="search-form"><input id="search" type="search" maxlength="200" placeholder="Search file UID, status, PO, or company" aria-label="Search customer orders"><button type="button" id="clear-search">Clear</button></form>
+          <button type="button" class="danger" id="delete-selected" disabled>Delete Selected</button>
+          <button type="button" class="primary" id="approve-selected" disabled>Approve Selected</button>
+        </div>
+        <p class="order-count" id="selection-count" aria-live="polite">0 records selected</p>
+        <div class="notice" id="notice" role="status" aria-live="polite"></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th><input id="select-all" type="checkbox" aria-label="Select all displayed orders"></th><th>Quotation ID</th><th>File name UID</th><th>Customer Quotation</th><th>Company</th><th>Customer ID</th><th>File ID</th><th>Quotation status</th><th>Created</th></tr></thead>
+          <tbody id="orders-body"><tr><td class="empty-row" colspan="9">Loading customer orders…</td></tr></tbody>
+        </table></div>
+        <div class="pager"><span id="page-label">Page 1</span><div><button type="button" id="previous-page" disabled>Previous</button> <button type="button" id="next-page" disabled>Next</button></div></div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/js/app.js" defer></script>
+  <script>
+  (() => {
+    const csrf = {{ csrf_token|tojson }};
+    const body = document.getElementById('orders-body');
+    const search = document.getElementById('search');
+    const selected = new Map();
+    let page = 1, total = 0, pendingTimer;
+    const notice = document.getElementById('notice');
+    const esc = value => String(value ?? '—');
+    const message = (text, isError=false) => { notice.textContent=text; notice.className=`notice ${isError?'error':'success'}`; notice.style.display='block'; };
+    const updateSelection = () => {
+      const visible = [...body.querySelectorAll('[data-order-id]')];
+      const count = selected.size;
+      document.getElementById('selection-count').textContent=`${count} record${count===1?'':'s'} selected`;
+      document.getElementById('approve-selected').disabled=count===0;
+      document.getElementById('delete-selected').disabled=count===0;
+      const selectedVisible=visible.filter(row=>selected.has(row.dataset.orderId)).length;
+      const all=document.getElementById('select-all');
+      all.checked=visible.length>0 && selectedVisible===visible.length;
+      all.indeterminate=selectedVisible>0 && selectedVisible<visible.length;
+    };
+    const load = async () => {
+      body.innerHTML='<tr><td class="empty-row" colspan="9">Loading customer orders…</td></tr>';
+      document.getElementById('select-all').checked=false;
+      try {
+        const params=new URLSearchParams({q:search.value.trim(),page:String(page)});
+        const response=await fetch(`/api/purchaser/customer-orders?${params}`,{headers:{'X-CSRF-Token':csrf}});
+        const data=await response.json(); if(!response.ok) throw new Error(data.error||'Could not load customer orders.');
+        total=Number(data.total||0);
+        if(!data.rows?.length){body.innerHTML='<tr><td class="empty-row" colspan="9">No matching customer orders.</td></tr>';}
+        else {
+          body.replaceChildren();
+          for(const row of data.rows){
+            const order=row.order||{}, quote=row.quotation||{};
+            const tr=document.createElement('tr'); tr.dataset.orderId=String(order.id); tr.dataset.quotationId=String(quote.id);
+            const values=[quote.id,quote.file_name_uid,order.cust_quotation,order.cust_coy_name,order.cust_id,order.file_id,quote.quotation_status,order.created_at];
+            const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label',`Select order ${esc(order.cust_quotation)}`);check.checked=selected.has(String(order.id));
+            check.addEventListener('change',()=>{if(check.checked)selected.set(String(order.id),{order_id:Number(order.id),quotation_id:Number(quote.id),status:quote.quotation_status});else selected.delete(String(order.id));updateSelection();});
+            const selectCell=document.createElement('td');selectCell.append(check);tr.append(selectCell);
+            values.forEach((value,index)=>{const td=document.createElement('td');
+              if(index===6 && String(value).toLowerCase()==='pending'){
+                const select=document.createElement('select');select.setAttribute('aria-label',`Quotation status for ${esc(quote.id)}`);
+                for(const status of ['Pending','Approved']){const option=document.createElement('option');option.value=status;option.textContent=status;select.append(option);}
+                select.value='Pending';select.addEventListener('change',async()=>{if(select.value!=='Approved')return;select.disabled=true;try{const response=await fetch('/api/purchaser/customer-orders/approve',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({quotation_ids:[Number(quote.id)]})});const result=await response.json();if(!response.ok)throw new Error(result.error);message(result.approved?`Quotation ${quote.id} approved.`:`Quotation ${quote.id} was already updated.`);selected.clear();await load();}catch(error){select.value='Pending';select.disabled=false;message(error.message||'Could not approve this quotation.',true);}});td.append(select);
+              } else td.textContent=esc(value);
+              tr.append(td);
+            });body.append(tr);
+          }
+        }
+        const pages=Math.max(1,Math.ceil(total/50));document.getElementById('page-label').textContent=`Page ${page} of ${pages} · ${total} record${total===1?'':'s'}`;
+        document.getElementById('previous-page').disabled=page<=1;document.getElementById('next-page').disabled=page>=pages;updateSelection();
+      } catch(error) {body.innerHTML='<tr><td class="empty-row" colspan="9">Customer orders could not be loaded.</td></tr>';message(error.message||'Could not load customer orders.',true);}
+    };
+    document.getElementById('select-all').addEventListener('change',event=>{
+      for(const row of body.querySelectorAll('[data-order-id]')){const orderId=row.dataset.orderId;if(event.target.checked){const checkbox=row.querySelector('input[type=checkbox]');checkbox.checked=true;selected.set(orderId,{order_id:Number(orderId),quotation_id:Number(row.dataset.quotationId),status:row.cells[7].querySelector('select')?.value||row.cells[7].textContent});}else{row.querySelector('input[type=checkbox]').checked=false;selected.delete(orderId);}}
+      updateSelection();
+    });
+    document.getElementById('search-form').addEventListener('submit',event=>event.preventDefault());
+    search.addEventListener('input',()=>{clearTimeout(pendingTimer);selected.clear();updateSelection();pendingTimer=setTimeout(()=>{page=1;load();},250);});
+    document.getElementById('clear-search').addEventListener('click',()=>{search.value='';page=1;selected.clear();updateSelection();load();});
+    document.getElementById('previous-page').addEventListener('click',()=>{if(page>1){page--;selected.clear();load();}});
+    document.getElementById('next-page').addEventListener('click',()=>{if(page*50<total){page++;selected.clear();load();}});
+    document.getElementById('approve-selected').addEventListener('click',async()=>{
+      const records=[...selected.values()],ids=[...new Set(records.filter(x=>String(x.status).toLowerCase()==='pending').map(x=>x.quotation_id))];
+      if(!ids.length){message('No selected quotations are Pending.',true);return;}
+      if(!confirm(`Approve ${ids.length} selected Pending quotation${ids.length===1?'':'s'}?`))return;
+      const button=document.getElementById('approve-selected');button.disabled=true;
+      try{const response=await fetch('/api/purchaser/customer-orders/approve',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({quotation_ids:ids})});const result=await response.json();if(!response.ok)throw new Error(result.error);message(`${result.approved} quotation${result.approved===1?'':'s'} approved.`);selected.clear();await load();}catch(error){message(error.message||'Could not approve selected quotations.',true);updateSelection();}
+    });
+    document.getElementById('delete-selected').addEventListener('click',async()=>{
+      const records=[...selected.values()];if(!records.length)return;
+      if(!confirm(`Delete ${records.length} selected record${records.length===1?'':'s'}? This permanently deletes both the customer order and its quotation tracker record.`))return;
+      const button=document.getElementById('delete-selected');button.disabled=true;
+      try{const response=await fetch('/api/purchaser/customer-orders/delete',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({records})});const result=await response.json();if(!response.ok)throw new Error(result.error);message(`${result.deleted} selected record${result.deleted===1?'':'s'} deleted.`);selected.clear();page=1;await load();}catch(error){message(error.message||'Could not delete selected records.',true);updateSelection();}
+    });
+    load();
+  })();
+  </script>
+</body>
+</html>

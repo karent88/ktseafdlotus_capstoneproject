@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upload Customer Quotation | Lux Lotus</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <style>
+    .quote-card{max-width:1120px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:clamp(22px,4vw,36px);margin-top:24px;box-shadow:0 8px 28px #183a3209}.quote-card label{display:block;font-weight:600;font-size:13px;margin:20px 0 8px}.quote-card select,.quote-card input[type=file]{width:100%;border:1px solid #d8ded7;border-radius:8px;background:#fff;padding:13px;color:var(--ink)}.quote-card select:focus,.quote-card input:focus{outline:2px solid var(--sage)}.quote-help{font-size:12px;color:var(--muted);line-height:1.6}.quote-submit{max-width:210px}.notice{padding:13px 15px;border-radius:8px;font-size:13px;margin:18px 0}.notice.error{background:#fff0ed;color:#9e4438}.notice.success{background:#edf6ee;color:#315f3b}
+    @media(max-width:650px){.quote-submit{max-width:none}}
+  </style>
+</head>
+<body class="app-page">
+  <aside class="sidebar" id="sidebar">
+    <a class="side-brand" href="/dashboard"><img src="/static/images/lux-lotus-logo.svg" alt=""><span>Lux Lotus<small>SEAFOOD WHOLESALE</small></span></a>
+    <p class="nav-label">WORKSPACE</p>
+    <nav aria-label="Workspace navigation">
+      {% for item in menu %}<a class="nav-link {% if item.url == active %}active{% endif %}" href="{{ item.url }}"><span class="nav-dot"></span>{{ item.name }}</a>{% endfor %}
+    </nav>
+    <form action="/logout" method="post" class="logout-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="nav-link logout-link"><span>↪</span> Sign out</button></form>
+  </aside>
+  <div class="app-main">
+    <header class="topbar">
+      <button class="menu-toggle" aria-label="Toggle navigation" aria-controls="sidebar">☰</button>
+      <span class="breadcrumb">Workspace <b>/</b> Upload Customer Quotation</span>
+      <div class="user-badge"><span class="avatar">{{ user.user_id[:1]|upper }}</span><span>{{ user.user_id }}<small>{{ user.role }}</small></span></div>
+    </header>
+    <main class="content">
+      <p class="eyebrow">PURCHASER WORKSPACE</p>
+      <h1>Upload Customer Quotation</h1>
+      <p class="lead">Select an approval status and attach the customer quotation or purchase order file.</p>
+      <form class="quote-card" action="/purchaser/upload_cust_quote.html" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+        {% if success %}<p class="notice success" role="status">{{ success }}</p>{% endif %}
+        <label for="approval_status">Approval Status</label>
+        <select id="approval_status" name="approval_status" required>
+          <option value="Pending" {% if selected_status == 'Pending' %}selected{% endif %}>Pending</option>
+          <option value="Approved" {% if selected_status == 'Approved' %}selected{% endif %}>Approved</option>
+        </select>
+        <label for="quote_file">Quotation / Purchase Order File</label>
+        <input id="quote_file" name="quote_file" type="file" accept=".pdf,.xlsx,.xls,.docx,.doc,.csv,.png,.jpg,.jpeg" required>
+        <p class="quote-help">Accepted formats: PDF, Excel, Word, CSV, and common image files. Maximum size: 10 MB.</p>
+        <button class="button quote-submit" type="submit">Submit file</button>
+      </form>
+    </main>
+  </div>
+  <script src="/static/js/app.js" defer></script>
+</body>
+</html>
