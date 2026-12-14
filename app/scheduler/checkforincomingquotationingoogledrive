@@ -4,7 +4,7 @@ import logging
 import os
 import smtplib
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from email.message import EmailMessage
 from typing import Any
@@ -366,6 +366,164 @@ def update_processed_trackers(outcomes: list[dict[str, Any]], erpnext_results: l
             }).eq("id", record_id).execute()
 
 
+async def create_delivery_notes(
+    outcomes: list[dict[str, Any]],
+    erpnext_results: list[dict[str, Any]],
+    customer_master_table: str = "customer_master",
+    delivery_order_table: str = "delivery_order",
+) -> list[dict[str, Any]]:
+    """Create and submit Delivery Notes, then record delivery orders in Supabase."""
+    completed = {result.get("id"): result for result in erpnext_results if result.get("success")}
+    selected = [outcome for outcome in outcomes if outcome.get("success") and outcome.get("id") in completed]
+    if not selected:
+        return []
+
+    load_dotenv()
+    supabase: Client = create_client(
+        required_setting("SUPABASE_URL"), required_setting("SUPABASE_SERVICE_ROLE_KEY")
+    )
+    base_url = required_setting("ERPNEXT_BASE_URL").rstrip("/")
+    headers = {
+        "Authorization": f"token {required_setting('ERPNEXT_API_KEY')}:{required_setting('ERPNEXT_API_SECRET')}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    today = datetime.now(ZoneInfo("Asia/Singapore")).strftime("%Y%m%d")
+    results: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        for outcome in selected:
+            tracker_id = outcome.get("id")
+            so_result = completed[tracker_id]
+            sales_order = so_result.get("sales_order")
+            try:
+                data = _n8n_data(outcome)
+                customer_id = data.get("customer_id")
+                if customer_id is None or not str(customer_id).strip():
+                    raise ValueError(f"Missing customer_id for tracker {tracker_id}")
+                customer_rows = (
+                    supabase.table(customer_master_table).select("cust_delivery_term")
+                    .eq("cust_id", str(customer_id)).limit(2).execute().data or []
+                )
+                if len(customer_rows) != 1:
+                    raise ValueError(f"Expected one customer_master row for customer_id {customer_id}")
+                delivery_term = customer_rows[0].get("cust_delivery_term")
+                if isinstance(delivery_term, bool) or delivery_term is None:
+                    raise ValueError(f"Missing cust_delivery_term for customer_id {customer_id}")
+                if isinstance(delivery_term, int):
+                    delivery_days = delivery_term
+                elif isinstance(delivery_term, str) and delivery_term.strip():
+                    try:
+                        delivery_days = int(delivery_term.strip())
+                    except ValueError:
+                        raise ValueError(
+                            f"cust_delivery_term for customer_id {customer_id} must be a whole number of calendar days"
+                        ) from None
+                else:
+                    raise ValueError(
+                        f"cust_delivery_term for customer_id {customer_id} must be a whole number of calendar days"
+                    )
+                if delivery_days < 0:
+                    raise ValueError(
+                        f"cust_delivery_term for customer_id {customer_id} cannot be negative"
+                    )
+                order_date_value = data.get("transaction_date")
+                if not isinstance(order_date_value, str) or not order_date_value.strip():
+                    raise ValueError(f"Missing transaction_date for tracker {tracker_id}")
+                try:
+                    order_date = datetime.fromisoformat(order_date_value.strip()).date()
+                except ValueError:
+                    raise ValueError(
+                        f"Invalid transaction_date for tracker {tracker_id}: {order_date_value}"
+                    ) from None
+                estimated_delivery_date = order_date + timedelta(days=delivery_days)
+                delivery_order_no = f"{delivery_days}{today}"
+
+                # Build the Delivery Note using ERPNext's Sales Order mapping so
+                # item quantities and warehouse defaults follow ERPNext rules.
+                mapped = await client.get(
+                    f"{base_url}/api/method/erpnext.selling.doctype.sales_order.sales_order.make_delivery_note",
+                    headers=headers,
+                    params={"source_name": sales_order},
+                )
+                mapped.raise_for_status()
+                delivery_note = mapped.json().get("message")
+                if not isinstance(delivery_note, dict):
+                    raise ValueError(f"ERPNext did not map Sales Order {sales_order} to a Delivery Note")
+                delivery_note["doctype"] = "Delivery Note"
+                delivery_note.pop("name", None)
+                created_response = await client.post(
+                    f"{base_url}/api/resource/Delivery Note", headers=headers,
+                    json=delivery_note,
+                )
+                created_response.raise_for_status()
+                created_data = created_response.json().get("data", {})
+                delivery_note_name = created_data.get("name") if isinstance(created_data, dict) else None
+                if not delivery_note_name:
+                    raise ValueError("ERPNext response did not include the Delivery Note name")
+
+                document_response = await client.get(
+                    f"{base_url}/api/resource/Delivery Note/{delivery_note_name}", headers=headers
+                )
+                document_response.raise_for_status()
+                document = document_response.json().get("data")
+                if not isinstance(document, dict):
+                    raise ValueError(f"ERPNext did not return Delivery Note {delivery_note_name}")
+                submitted_response = await client.post(
+                    f"{base_url}/api/method/frappe.client.submit", headers=headers,
+                    json={"doc": document},
+                )
+                submitted_response.raise_for_status()
+                submitted = submitted_response.json().get("message")
+                if not isinstance(submitted, dict) or submitted.get("docstatus") != 1:
+                    raise ValueError(f"ERPNext did not confirm Delivery Note {delivery_note_name} was submitted")
+                delivery_note_name = submitted.get("name", delivery_note_name)
+
+                # The requested Supabase identifier is the customer delivery term
+                # plus Singapore's current calendar date; ERPNext keeps its own name.
+                row = {
+                    "delivery_order_no": delivery_order_no,
+                    "sales_order_no": sales_order,
+                    "delivery_est_date": datetime.combine(
+                        estimated_delivery_date,
+                        datetime.min.time(),
+                        tzinfo=ZoneInfo("Asia/Singapore"),
+                    ).isoformat(),
+                    "send_notification_status_warehouse": False,
+                }
+                existing = (supabase.table(delivery_order_table).select("id")
+                            .eq("sales_order_no", sales_order).limit(1).execute().data or [])
+                if existing:
+                    supabase.table(delivery_order_table).update(row).eq(
+                        "sales_order_no", sales_order
+                    ).execute()
+                else:
+                    supabase.table(delivery_order_table).insert(row).execute()
+                logger.info(
+                    "Submitted ERPNext Delivery Note %s for Sales Order %s and saved delivery order %s",
+                    delivery_note_name, sales_order, delivery_order_no,
+                )
+                results.append({
+                    "id": tracker_id, "success": True,
+                    "sales_order": sales_order, "delivery_note": delivery_note_name,
+                    "delivery_order_no": delivery_order_no,
+                })
+            except httpx.HTTPStatusError as exc:
+                details = exc.response.text[:1000].replace("\n", " ").strip()
+                logger.error("Delivery Note processing failed for tracker %s (HTTP %s): %s",
+                             tracker_id, exc.response.status_code, details or "no response details")
+                results.append({"id": tracker_id, "success": False,
+                                "error": f"ERPNext returned HTTP {exc.response.status_code}"})
+            except Exception as exc:
+                logger.error(
+                    "Delivery Note processing failed for tracker %s (%s): %s",
+                    tracker_id, type(exc).__name__, exc,
+                )
+                results.append({"id": tracker_id, "success": False,
+                                "error": f"Delivery Note processing failed ({type(exc).__name__}): {exc}"})
+    return results
+
+
 def notify_purchasers(outcomes: list[dict[str, Any]], erpnext_results: list[dict[str, Any]]) -> None:
     """Email purchaser accounts after successful order creation."""
     completed = {result.get("id"): result for result in erpnext_results if result.get("success")}
@@ -557,7 +715,13 @@ if __name__ == "__main__":
         notify_purchasers(outcomes, erpnext_results)
         email_sales_order_pdfs_to_customers(outcomes, erpnext_results)
         update_processed_trackers(outcomes, erpnext_results)
-        if n8n_failed or erpnext_failed:
+        delivery_results = asyncio.run(create_delivery_notes(outcomes, erpnext_results))
+        delivery_failed = any(not result["success"] for result in delivery_results)
+        for result in delivery_results:
+            if not result["success"]:
+                logger.error("Delivery Note processing failed for tracker %s: %s",
+                             result.get("id"), result.get("error"))
+        if n8n_failed or erpnext_failed or delivery_failed:
             sys.exit(1)
         logger.info("Finished processing %s ERPNext Sales Order(s)", len(erpnext_results))
     except Exception as exc:
