@@ -1,0 +1,81 @@
+==== Batch started Wed 12/23/2026 18:02:54.40 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-23 18:02:57,173 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-23 18:02:57,174 INFO Retrieved 1 quotation record(s) from Supabase
+2026-12-23 18:03:04,184 INFO HTTP Request: POST https://lotuslohtgh81.app.n8n.cloud/webhook/5dadda2e-5c0d-4cde-91f2-ef1ad7e4799c "HTTP/1.1 200 OK"
+2026-12-23 18:03:04,192 INFO n8n accepted record 35 (HTTP 200)
+2026-12-23 18:03:04,193 INFO results: [{'id': 35, 'success': True, 'answer': [{'parent_file_id': '35', 'google_drive_file_id': '12tvoFiAy-NF7Kc2t1lDYkkCg7FvvGBur', 'customer_name': 'Jumbo GanLong Restaurant', 'customer_id': '5', 'transaction_date': '2026-12-23', 'quotation_no': '20261223-002', 'items': [{'item_code': 'SF-FSH-001', 'item_name': 'Atlantic Salmon Whole Chilled\nWhole gutted Atlantic salmon - chilled', 'qty': 1, 'rate': 26.4, 'delivery_date': '2027-01-02'}, {'item_code': 'SF-CRB-004', 'item_name': 'Boston Lobster Live\nLive Boston lobster', 'qty': 1, 'rate': 78, 'delivery_date': '2027-01-02'}, {'item_code': 'SF-PRW-004', 'item_name': 'Sea Prawn Chilled\nWild caught sea prawn - chilled', 'qty': 1, 'rate': 28.8, 'delivery_date': '2027-01-02'}]}], 'output': {'answer': [{'parent_file_id': '35', 'google_drive_file_id': '12tvoFiAy-NF7Kc2t1lDYkkCg7FvvGBur', 'customer_name': 'Jumbo GanLong Restaurant', 'customer_id': '5', 'transaction_date': '2026-12-23', 'quotation_no': '20261223-002', 'items': [{'item_code': 'SF-FSH-001', 'item_name': 'Atlantic Salmon Whole Chilled\nWhole gutted Atlantic salmon - chilled', 'qty': 1, 'rate': 26.4, 'delivery_date': '2027-01-02'}, {'item_code': 'SF-CRB-004', 'item_name': 'Boston Lobster Live\nLive Boston lobster', 'qty': 1, 'rate': 78, 'delivery_date': '2027-01-02'}, {'item_code': 'SF-PRW-004', 'item_name': 'Sea Prawn Chilled\nWild caught sea prawn - chilled', 'qty': 1, 'rate': 28.8, 'delivery_date': '2027-01-02'}]}]}, 'raw_record': {'id': 35, 'file_name': 'Happy_Wholesale_Seafood_QTN-20261223-002.xlsx', 'file_created': '2026-12-23T00:00:00', 'file_status': 'Unprocessed', 'quotation_status': 'Approved', 'updated_date': None, 'file_name_uid': 'Happy_Wholesale_Seafood_QTN-20261223-002_6a1f0.xlsx', 'google_drive_file_id': '12tvoFiAy-NF7Kc2t1lDYkkCg7FvvGBur'}}]
+2026-12-23 18:03:04,193 INFO Finished forwarding records: 1 succeeded, 0 failed
+2026-12-23 18:03:04,618 INFO HTTP Request: GET https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/customer_order?select=id&file_id=eq.35&cust_quotation=eq.20261223-002&limit=1 "HTTP/2 200 OK"
+2026-12-23 18:03:05,035 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/customer_order "HTTP/2 201 Created"
+2026-12-23 18:03:05,046 INFO Saved 1 new customer_order record(s)
+2026-12-23 18:03:05,053 INFO Submitting 1 successful n8n result(s) to ERPNext
+2026-12-23 18:03:05,281 INFO HTTP Request: GET http://localhost:8080/api/resource/Sales%20Order?fields=%5B%22name%22%2C+%22docstatus%22%5D&filters=%5B%5B%22Sales+Order%22%2C+%22customer%22%2C+%22%3D%22%2C+%22Jumbo+GanLong+Restaurant%22%5D%2C+%5B%22Sales+Order%22%2C+%22po_no%22%2C+%22%3D%22%2C+%2220261223-002%22%5D%5D&limit_page_length=1 "HTTP/1.1 200 OK"
+2026-12-23 18:03:06,197 INFO HTTP Request: POST http://localhost:8080/api/resource/Sales%20Order "HTTP/1.1 200 OK"
+2026-12-23 18:03:06,198 INFO Created draft ERPNext Sales Order SAL-ORD-2026-00012 for source 35; submitting it
+2026-12-23 18:03:06,314 INFO HTTP Request: GET http://localhost:8080/api/resource/Sales%20Order/SAL-ORD-2026-00012 "HTTP/1.1 200 OK"
+2026-12-23 18:03:06,847 INFO HTTP Request: POST http://localhost:8080/api/method/frappe.client.submit "HTTP/1.1 200 OK"
+2026-12-23 18:03:06,849 INFO Submitted ERPNext Sales Order SAL-ORD-2026-00012 for source 35
+2026-12-23 18:03:07,299 INFO HTTP Request: GET https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/users_list?select=email&user_role=ilike.purchaser "HTTP/2 200 OK"
+2026-12-23 18:03:07,302 INFO Connecting to SMTP host smtp-relay.brevo.com:587
+2026-12-23 18:03:07,871 INFO SMTP TLS connection established
+2026-12-23 18:03:08,319 INFO SMTP login succeeded
+2026-12-23 18:03:08,850 INFO SMTP server accepted notification for Sales Order SAL-ORD-2026-00012 (1 purchaser recipient(s))
+2026-12-23 18:03:08,942 INFO Connecting to SMTP host smtp-relay.brevo.com:587 for customer order emails
+2026-12-23 18:03:10,294 INFO HTTP Request: GET https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/customer_master?select=%2A&cust_id=eq.5&limit=2 "HTTP/2 200 OK"
+2026-12-23 18:03:11,529 INFO HTTP Request: GET http://localhost:8080/api/method/frappe.utils.print_format.download_pdf?doctype=Sales+Order&name=SAL-ORD-2026-00012 "HTTP/1.1 200 OK"
+2026-12-23 18:03:11,529 INFO Downloaded PDF for Sales Order SAL-ORD-2026-00012 (85006 bytes)
+2026-12-23 18:03:12,150 INFO SMTP server accepted customer email for Sales Order SAL-ORD-2026-00012 with attachment Sales-Order-SAL-ORD-2026-00012.pdf
+2026-12-23 18:03:12,414 INFO HTTP Request: PATCH https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/customer_quotation_file_tracker?id=eq.35 "HTTP/2 200 OK"
+2026-12-23 18:03:12,919 INFO HTTP Request: GET https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/customer_master?select=cust_id%2Ccust_delivery_term&cust_id=eq.5&limit=2 "HTTP/2 200 OK"
+2026-12-23 18:03:13,230 INFO HTTP Request: GET http://localhost:8080/api/method/erpnext.selling.doctype.sales_order.sales_order.make_delivery_note?source_name=SAL-ORD-2026-00012 "HTTP/1.1 200 OK"
+2026-12-23 18:03:13,581 INFO HTTP Request: POST http://localhost:8080/api/resource/Delivery%20Note "HTTP/1.1 200 OK"
+2026-12-23 18:03:13,606 INFO HTTP Request: GET http://localhost:8080/api/resource/Delivery%20Note/MAT-DN-2026-00013 "HTTP/1.1 200 OK"
+2026-12-23 18:03:14,151 INFO HTTP Request: POST http://localhost:8080/api/method/frappe.client.submit "HTTP/1.1 200 OK"
+2026-12-23 18:03:14,556 INFO HTTP Request: GET https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/delivery_order?select=id&sales_order_no=eq.SAL-ORD-2026-00012&limit=1 "HTTP/2 200 OK"
+2026-12-23 18:03:14,701 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/delivery_order "HTTP/2 201 Created"
+2026-12-23 18:03:14,703 INFO Submitted ERPNext Delivery Note MAT-DN-2026-00013 for Sales Order SAL-ORD-2026-00012 and saved delivery order 1020261223
+2026-12-23 18:03:14,709 INFO Finished processing 1 ERPNext Sales Order(s)
+==== Python exited with code 0 at Wed 12/23/2026 18:03:14.87 ====
+==== Batch started Wed 12/23/2026 18:10:21.33 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-23 18:10:24,271 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-23 18:10:24,272 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-23 18:10:24,281 INFO No quotation records to process
+==== Python exited with code 0 at Wed 12/23/2026 18:10:24.41 ====
+==== Batch started Wed 12/23/2026 18:25:21.35 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-23 18:25:23,874 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-23 18:25:23,875 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-23 18:25:23,883 INFO No quotation records to process
+==== Python exited with code 0 at Wed 12/23/2026 18:25:24.05 ====
+==== Batch started Thu 12/24/2026 17:10:26.09 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-24 17:10:40,465 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-24 17:10:40,466 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-24 17:10:40,468 INFO No quotation records to process
+==== Python exited with code 0 at Thu 12/24/2026 17:10:40.72 ====
+==== Batch started Thu 12/24/2026 17:25:21.87 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-24 17:25:28,044 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-24 17:25:28,044 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-24 17:25:28,053 INFO No quotation records to process
+==== Python exited with code 0 at Thu 12/24/2026 17:25:28.20 ====
+==== Batch started Thu 12/24/2026 17:40:22.00 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-24 17:40:27,448 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-24 17:40:27,449 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-24 17:40:27,458 INFO No quotation records to process
+==== Python exited with code 0 at Thu 12/24/2026 17:40:27.63 ====
+==== Batch started Thu 12/24/2026 17:55:21.81 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-24 17:55:24,991 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-24 17:55:24,992 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-24 17:55:24,999 INFO No quotation records to process
+==== Python exited with code 0 at Thu 12/24/2026 17:55:25.11 ====
+==== Batch started Thu 12/24/2026 18:10:21.87 ====
+Working directory: C:\Bells_AgenticAI_Specalist_Aug2026_Dec2026\PortfolioPresentationSubmission\Capstone Project\ktseafdlotus_capstoneproject
+2026-12-24 18:10:27,824 INFO HTTP Request: POST https://kksxthprmywqefvnsbkd.supabase.co/rest/v1/rpc/get_customer_quotation_file_by_status "HTTP/2 200 OK"
+2026-12-24 18:10:27,825 INFO Retrieved 0 quotation record(s) from Supabase
+2026-12-24 18:10:27,829 INFO No quotation records to process
+==== Python exited with code 0 at Thu 12/24/2026 18:10:28.10 ====

@@ -35,7 +35,6 @@
         {% if success %}<p class="notice success" role="status">{{ success }}</p>{% endif %}
         <label for="approval_status">Approval Status</label>
         <select id="approval_status" name="approval_status" required>
-          <option value="Pending" {% if selected_status == 'Pending' %}selected{% endif %}>Pending</option>
           <option value="Approved" {% if selected_status == 'Approved' %}selected{% endif %}>Approved</option>
         </select>
         <label for="quote_file">Quotation / Purchase Order File</label>

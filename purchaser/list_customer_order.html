@@ -26,7 +26,6 @@
         <div class="orders-tools">
           <form class="orders-search" id="search-form"><input id="search" type="search" maxlength="200" placeholder="Search file UID, status, PO, or company" aria-label="Search customer orders"><button type="button" id="clear-search">Clear</button></form>
           <button type="button" class="danger" id="delete-selected" disabled>Delete Selected</button>
-          <button type="button" class="primary" id="approve-selected" disabled>Approve Selected</button>
         </div>
         <p class="order-count" id="selection-count" aria-live="polite">0 records selected</p>
         <div class="notice" id="notice" role="status" aria-live="polite"></div>
@@ -53,7 +52,6 @@
       const visible = [...body.querySelectorAll('[data-order-id]')];
       const count = selected.size;
       document.getElementById('selection-count').textContent=`${count} record${count===1?'':'s'} selected`;
-      document.getElementById('approve-selected').disabled=count===0;
       document.getElementById('delete-selected').disabled=count===0;
       const selectedVisible=visible.filter(row=>selected.has(row.dataset.orderId)).length;
       const all=document.getElementById('select-all');
@@ -76,7 +74,7 @@
             const tr=document.createElement('tr'); tr.dataset.orderId=String(order.id); tr.dataset.quotationId=String(quote.id);
             const values=[quote.id,quote.file_name_uid,order.cust_quotation,order.cust_coy_name,order.cust_id,order.file_id,quote.quotation_status,order.created_at];
             const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label',`Select order ${esc(order.cust_quotation)}`);check.checked=selected.has(String(order.id));
-            check.addEventListener('change',()=>{if(check.checked)selected.set(String(order.id),{order_id:Number(order.id),quotation_id:Number(quote.id),status:quote.quotation_status});else selected.delete(String(order.id));updateSelection();});
+            check.addEventListener('change',()=>{if(check.checked)selected.set(String(order.id),{order_id:Number(order.id),quotation_id:Number(quote.id)});else selected.delete(String(order.id));updateSelection();});
             const selectCell=document.createElement('td');selectCell.append(check);tr.append(selectCell);
             values.forEach((value,index)=>{const td=document.createElement('td');
               if(index===6 && String(value).toLowerCase()==='pending'){
@@ -93,7 +91,7 @@
       } catch(error) {body.innerHTML='<tr><td class="empty-row" colspan="9">Customer orders could not be loaded.</td></tr>';message(error.message||'Could not load customer orders.',true);}
     };
     document.getElementById('select-all').addEventListener('change',event=>{
-      for(const row of body.querySelectorAll('[data-order-id]')){const orderId=row.dataset.orderId;if(event.target.checked){const checkbox=row.querySelector('input[type=checkbox]');checkbox.checked=true;selected.set(orderId,{order_id:Number(orderId),quotation_id:Number(row.dataset.quotationId),status:row.cells[7].querySelector('select')?.value||row.cells[7].textContent});}else{row.querySelector('input[type=checkbox]').checked=false;selected.delete(orderId);}}
+      for(const row of body.querySelectorAll('[data-order-id]')){const orderId=row.dataset.orderId;if(event.target.checked){const checkbox=row.querySelector('input[type=checkbox]');checkbox.checked=true;selected.set(orderId,{order_id:Number(orderId),quotation_id:Number(row.dataset.quotationId)});}else{row.querySelector('input[type=checkbox]').checked=false;selected.delete(orderId);}}
       updateSelection();
     });
     document.getElementById('search-form').addEventListener('submit',event=>event.preventDefault());
@@ -101,13 +99,6 @@
     document.getElementById('clear-search').addEventListener('click',()=>{search.value='';page=1;selected.clear();updateSelection();load();});
     document.getElementById('previous-page').addEventListener('click',()=>{if(page>1){page--;selected.clear();load();}});
     document.getElementById('next-page').addEventListener('click',()=>{if(page*50<total){page++;selected.clear();load();}});
-    document.getElementById('approve-selected').addEventListener('click',async()=>{
-      const records=[...selected.values()],ids=[...new Set(records.filter(x=>String(x.status).toLowerCase()==='pending').map(x=>x.quotation_id))];
-      if(!ids.length){message('No selected quotations are Pending.',true);return;}
-      if(!confirm(`Approve ${ids.length} selected Pending quotation${ids.length===1?'':'s'}?`))return;
-      const button=document.getElementById('approve-selected');button.disabled=true;
-      try{const response=await fetch('/api/purchaser/customer-orders/approve',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({quotation_ids:ids})});const result=await response.json();if(!response.ok)throw new Error(result.error);message(`${result.approved} quotation${result.approved===1?'':'s'} approved.`);selected.clear();await load();}catch(error){message(error.message||'Could not approve selected quotations.',true);updateSelection();}
-    });
     document.getElementById('delete-selected').addEventListener('click',async()=>{
       const records=[...selected.values()];if(!records.length)return;
       if(!confirm(`Delete ${records.length} selected record${records.length===1?'':'s'}? This permanently deletes both the customer order and its quotation tracker record.`))return;

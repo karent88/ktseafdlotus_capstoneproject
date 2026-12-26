@@ -94,7 +94,8 @@ async def read_customer_quotation_file_tracker_sql() -> list[dict[str, Any]]:
     load_dotenv()
     supabase_url = required_setting("SUPABASE_URL")
     supabase_key = required_setting("SUPABASE_SERVICE_ROLE_KEY")
-    n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_UAT_URL")
+    # n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_UAT_URL")
+    n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_PROD_URL")
 
     try:
         supabase: Client = create_client(supabase_url, supabase_key)
@@ -402,12 +403,16 @@ async def create_delivery_notes(
                 if customer_id is None or not str(customer_id).strip():
                     raise ValueError(f"Missing customer_id for tracker {tracker_id}")
                 customer_rows = (
-                    supabase.table(customer_master_table).select("cust_delivery_term")
+                    supabase.table(customer_master_table).select("cust_id,cust_delivery_term")
                     .eq("cust_id", str(customer_id)).limit(2).execute().data or []
                 )
                 if len(customer_rows) != 1:
                     raise ValueError(f"Expected one customer_master row for customer_id {customer_id}")
-                delivery_term = customer_rows[0].get("cust_delivery_term")
+                customer = customer_rows[0]
+                cust_id = customer.get("cust_id")
+                if cust_id is None or not str(cust_id).strip():
+                    raise ValueError(f"Missing cust_id in customer_master for customer_id {customer_id}")
+                delivery_term = customer.get("cust_delivery_term")
                 if isinstance(delivery_term, bool) or delivery_term is None:
                     raise ValueError(f"Missing cust_delivery_term for customer_id {customer_id}")
                 if isinstance(delivery_term, int):
@@ -482,7 +487,9 @@ async def create_delivery_notes(
                 # The requested Supabase identifier is the customer delivery term
                 # plus Singapore's current calendar date; ERPNext keeps its own name.
                 row = {
+                    "cust_id": cust_id,
                     "delivery_order_no": delivery_order_no,
+                    "delivery_note_name": delivery_note_name,
                     "sales_order_no": sales_order,
                     "delivery_est_date": datetime.combine(
                         estimated_delivery_date,
