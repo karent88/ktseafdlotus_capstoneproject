@@ -25,7 +25,7 @@
       <p class="eyebrow">PURCHASER WORKSPACE</p>
       <h1>Popeyes Chat Bot</h1>
       <section class="chat-card" id="purchaser-chat" data-csrf="{{ csrf_token }}">
-        <div class="chat-intro"><h2>Ask about customer orders</h2><p>Ask about purchases or deliveries recorded in Supabase.</p></div>
+        <div class="chat-intro"><h2>Ask about customer and delivery orders</h2><p>Ask about purchases or deliveries recorded in Supabase.</p></div>
         <div class="chat-messages" id="chat-messages" aria-live="polite">
           <p class="chat-message assistant">Hello! Ask me about a customer purchase or delivery.</p>
         </div>
@@ -34,7 +34,7 @@
           <input id="chat-question" name="question" maxlength="1000" placeholder="For example: What is the latest order for ABC customer?" autocomplete="off" required>
           <button type="submit" id="chat-send">Send</button>
         </form>
-        <p class="chat-note" id="chat-status">Answers use up to 100 rows returned from customer_order.</p>
+        <p class="chat-note" id="chat-status">Answers use up to 100 recent rows from customer_order and delivery_order, plus direct order number lookups.</p>
       </section>
     </main>
   </div>
@@ -73,7 +73,7 @@
       showMessage("user", question);
       input.value = "";
       sendButton.disabled = true;
-      status.textContent = "Checking customer orders...";
+      status.textContent = "Checking customer and delivery orders...";
       try {
         const response = await fetch("/api/purchaser-chat", {
           method: "POST",
@@ -84,7 +84,7 @@
         const answer = result.answer || "I could not get an answer.";
         showMessage("assistant", answer);
         history.push({ role: "user", text: question }, { role: "assistant", text: answer });
-        status.textContent = response.ok ? "Answers use up to 100 rows returned from customer_order." : "There was a problem. Please try again.";
+        status.textContent = response.ok ? "Answers use recent customer_order and delivery_order rows, plus direct order number lookups." : "There was a problem. Please try again.";
       } catch (error) {
         showMessage("assistant", "Could not connect to the chat service. Please try again.");
         status.textContent = "Connection problem.";
