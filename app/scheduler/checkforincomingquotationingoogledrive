@@ -94,8 +94,8 @@ async def read_customer_quotation_file_tracker_sql() -> list[dict[str, Any]]:
     load_dotenv()
     supabase_url = required_setting("SUPABASE_URL")
     supabase_key = required_setting("SUPABASE_SERVICE_ROLE_KEY")
-    # n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_UAT_URL")
-    n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_PROD_URL")
+    n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_UAT_URL")
+    #n8n_webhook_url = required_setting("N8N_CUST_ORDER_WEBHOOK_PROD_URL")
 
     try:
         supabase: Client = create_client(supabase_url, supabase_key)
